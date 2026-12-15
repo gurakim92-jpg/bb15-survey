@@ -56,6 +56,8 @@ header button{background:#fff;color:#305496;border:none}
   <button id="bCad">지적도 ON</button>
   <button id="bGeo">좌표 찾기</button>
   <button id="bExp">내보내기</button>
+  <button id="bClr">마커 지우기</button>
+  <button id="bAll">전체 마커</button>
   <button id="bGj">좌표 복사</button>
   <button id="bSet">설정</button>
  </header>
@@ -90,7 +92,7 @@ const st=JSON.parse(localStorage.getItem(LS+'st')||'{}');   // {지번:{done,mem
 const EMBED_GEO={}; // 미리 찾아 둔 좌표(있으면 폰 저장값이 없어도 바로 사용)
 const geo=Object.assign({},EMBED_GEO,JSON.parse(localStorage.getItem(LS+'geo')||'{}')); // {지번:[lat,lng]|0}
 const $=s=>document.querySelector(s);
-let map=null,markers={},me=null,meCircle=null,watchId=null,pos=null,filter='all',sel=null,cadOn=false,geocoding=false;
+let map=null,markers={},me=null,meCircle=null,watchId=null,pos=null,filter='all',sel=null,cadOn=false,geocoding=false,showAll=false;const shown=new Set();
 function save(){localStorage.setItem(LS+'st',JSON.stringify(st));}
 function saveGeo(){localStorage.setItem(LS+'geo',JSON.stringify(geo));}
 function msg(t,ms){const m=$('#msg');m.textContent=t;m.style.display=t?'block':'none';if(ms)setTimeout(()=>{if(m.textContent===t)m.style.display='none'},ms);}
@@ -117,10 +119,17 @@ function render(){
  $('#list').innerHTML=arr.map(p=>{
   const g=geo[p.j],d=pos&&g?(dist(pos,g)<1000?Math.round(dist(pos,g))+'m':(dist(pos,g)/1000).toFixed(1)+'km'):'';
   return `<div class="row ${sel===p.j?'sel':''}" data-j="${p.j}"><span class="dot ${cls(p)}"></span><span class="j">${p.j}</span><span class="m">${p.t} · ${Number(p.a).toLocaleString()}㎡ ${p.u?'· '+p.u:''}${st[p.j]&&st[p.j].memo?' ✎':''}</span><span class="d">${d}</span></div>`;}).join('')||'<div style="padding:14px;color:#888">해당하는 지번이 없습니다</div>';
- $('#list').querySelectorAll('.row').forEach(e=>e.onclick=async()=>{const j=e.dataset.j;pick(j,true);if(map&&!geo[j]){msg('이 지번 좌표 찾는 중…');const ok=await geocodeOne(j);msg(ok?'':'좌표를 못 찾았습니다 ('+(GS.err?GS.errMsg:'검색 결과 없음')+')',5000);pick(j,true);render();}});
+ $('#list').querySelectorAll('.row').forEach(e=>e.onclick=()=>toggle(e.dataset.j,true));
  const done=DATA.filter(p=>st[p.j]&&st[p.j].done).length,ng=Object.values(geo).filter(v=>v).length;
  $('#stat').textContent=` 완료 ${done}/${DATA.length} · 좌표 ${ng}/${DATA.length}`;
  paintMarkers();
+}
+function unsel(){sel=null;$('#detail').style.display='none';document.querySelectorAll('.row.sel').forEach(r=>r.classList.remove('sel'));}
+async function toggle(j,pan){
+ if(sel===j&&shown.has(j)){shown.delete(j);unsel();paintMarkers();return;}
+ shown.add(j);pick(j,pan);
+ if(map&&!geo[j]){msg('이 지번 좌표 찾는 중…');const ok=await geocodeOne(j);msg(ok?'':'좌표를 못 찾았습니다 ('+(GS.err?GS.errMsg:'검색 결과 없음')+')',5000);if(sel===j){pick(j,pan);}render();}
+ else paintMarkers();
 }
 function pick(j,pan){
  sel=j;const p=DATA.find(x=>x.j===j),s=st[j]||{};
@@ -162,7 +171,7 @@ async function initMap(){
   new kakao.maps.services.Geocoder().coord2Address(e.latLng.getLng(),e.latLng.getLat(),(r,st_)=>{
    if(st_!==kakao.maps.services.Status.OK||!r.length||!r[0].address){msg('지번을 알 수 없는 곳입니다',2000);return;}
    const a=r[0].address,j=a.main_address_no+(+a.sub_address_no?'-'+a.sub_address_no:'');
-   if(DATA.find(p=>p.j===j)&&/방배/.test(a.region_3depth_name)){pick(j,false);const el=document.querySelector('.row[data-j="'+j+'"]');if(el)el.scrollIntoView({block:'center'});msg('방배동 '+j+' 선택',2500);}
+   if(DATA.find(p=>p.j===j)&&/방배/.test(a.region_3depth_name)){shown.add(j);pick(j,false);paintMarkers();const el=document.querySelector('.row[data-j="'+j+'"]');if(el)el.scrollIntoView({block:'center'});msg('방배동 '+j+' 선택',2500);}
    else msg(a.region_3depth_name+' '+j+' (조사 목록에 없음)',3500);
   });
  });
@@ -172,14 +181,14 @@ async function initMap(){
 }
 function paintMarkers(){
  if(!map)return;
- const vis=new Set(DATA.filter(pass).map(p=>p.j));
+ const vis=showAll?new Set(DATA.filter(pass).map(p=>p.j)):shown;
  DATA.forEach(p=>{
   const g=geo[p.j];if(!g)return;
   let m=markers[p.j];
   const col={done:'#2e9e44',cand:'#f08c00',part:'#c0392b','':'#4a6fa5'}[cls(p)];
   if(!m){
    m={ov:new kakao.maps.CustomOverlay({position:new kakao.maps.LatLng(g[0],g[1]),yAnchor:0.5,xAnchor:0.5,zIndex:2})};
-   m.el=document.createElement('div');m.el.className='label';m.el.onclick=()=>pick(p.j,false);
+   m.el=document.createElement('div');m.el.className='label';m.el.onclick=()=>toggle(p.j,false);
    m.ov.setContent(m.el);markers[p.j]=m;
   }
   m.el.textContent=p.j;m.el.style.borderColor=col;m.el.style.color=col;m.el.style.background=cls(p)==='done'?'#e6f6e9':'#fff';
@@ -252,6 +261,8 @@ function exportCsv(){
 /* ---------- 이벤트 ---------- */
 $('#q').oninput=render;
 $('#bGps').onclick=gps;$('#bGeo').onclick=geocodeAll;$('#bExp').onclick=exportCsv;
+$('#bClr').onclick=()=>{shown.clear();showAll=false;$('#bAll').textContent='전체 마커';unsel();paintMarkers();};
+$('#bAll').onclick=()=>{showAll=!showAll;$('#bAll').textContent=showAll?'전체 마커 끄기':'전체 마커';paintMarkers();};
 $('#bGj').onclick=()=>{const g={};DATA.forEach(p=>{if(geo[p.j])g[p.j]=geo[p.j];});const t=JSON.stringify(g);const ta=document.createElement('textarea');ta.value=t;ta.style.cssText='position:fixed;inset:20% 8%;z-index:30;width:84%;height:50%';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(e){}msg('좌표 '+Object.keys(g).length+'개 — 복사됨. 이 칸을 닫으려면 칸 밖을 누르세요',8000);ta.onblur=()=>ta.remove();};
 $('#bCad').onclick=()=>{if(!map)return msg('지도 키가 필요합니다',2500);cadOn=!cadOn;
  cadOn?map.addOverlayMapTypeId(kakao.maps.MapTypeId.USE_DISTRICT):map.removeOverlayMapTypeId(kakao.maps.MapTypeId.USE_DISTRICT);
